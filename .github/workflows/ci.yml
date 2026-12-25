@@ -1,0 +1,68 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: ["20.x", "22.x"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build
+      - run: npm test
+      - run: npm run preflight
+      - name: Replay calibration smoke
+        run: node dist/cli.js replay
+      - name: Dogfood - own src with shipped allowlist
+        # Scoped to src/ on purpose: examples/fixtures deliberately contain
+        # synthetic trigger shapes, and the detector patterns in src/ name
+        # the shapes they search for. The allowlist entries carry a reason
+        # and an expiry, so this gate re-opens for review on its own.
+        run: node dist/cli.js scan src --allowlist .triggate-allowlist.json
+      - name: Dogfood - anacron-shaped fixture must DENY
+        run: |
+          set +e
+          node dist/cli.js scan examples/fixtures/anacron-shaped
+          code=$?
+          set -e
+          test "$code" = "2"
+      - name: Dogfood - sample diff must DENY
+        run: |
+          set +e
+          node dist/cli.js scan --diff examples/sample.diff
+          code=$?
+          set -e
+          test "$code" = "2"
+  action-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Composite action - clean daemon passes
+        id: clean
+        uses: ./
+        with:
+          path: examples/fixtures/clean-daemon
+          fail-on: deny
+      - name: Assert clean verdict
+        run: test "${{ steps.clean.outputs.verdict }}" = "PASS"
+      - name: Composite action - anacron-shaped fixture fails
+        id: bad
+        continue-on-error: true
+        uses: ./
+        with:
+          path: examples/fixtures/anacron-shaped
+          fail-on: deny
+      - name: Assert deny verdict and failure
+        run: |
+          test "${{ steps.bad.outputs.verdict }}" = "DENY"
+          test "${{ steps.bad.outcome }}" = "failure"

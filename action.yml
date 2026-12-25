@@ -1,0 +1,72 @@
+name: "triggate"
+description: "Audit privileged code or a diff for dormant-trigger behavior combinations and fail CI on DENY."
+author: "TECHDEV"
+branding:
+  icon: "shield"
+  color: "red"
+inputs:
+  path:
+    description: "Path to scan, relative to the workspace"
+    required: false
+    default: "."
+  diff:
+    description: "Unified diff file to audit instead of a tree (added lines only), relative to the workspace"
+    required: false
+    default: ""
+  allowlist:
+    description: "Allowlist JSON file (entries require reason and expiry), relative to the workspace"
+    required: false
+    default: ""
+  fail-on:
+    description: "Fail the job at or above this verdict: review, deny or never"
+    required: false
+    default: "deny"
+outputs:
+  verdict:
+    description: "Overall verdict: PASS, REVIEW or DENY"
+    value: ${{ steps.scan.outputs.verdict }}
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Node
+      uses: actions/setup-node@v4
+      with:
+        node-version: "20"
+    - name: Build triggate from the action checkout if needed
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: |
+        if [ ! -f dist/cli.js ]; then
+          if [ -f package-lock.json ]; then
+            npm ci --ignore-scripts --no-audit --no-fund
+          else
+            npm install --ignore-scripts --no-audit --no-fund
+          fi
+          npm run build
+        fi
+    - name: Audit for dormant triggers
+      id: scan
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_DIFF: ${{ inputs.diff }}
+        INPUT_ALLOWLIST: ${{ inputs.allowlist }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        set +e
+        args=(scan --json --fail-on "$INPUT_FAIL_ON")
+        if [ -n "$INPUT_DIFF" ]; then
+          args+=(--diff "$GITHUB_WORKSPACE/$INPUT_DIFF")
+        else
+          args+=("$GITHUB_WORKSPACE/$INPUT_PATH")
+        fi
+        if [ -n "$INPUT_ALLOWLIST" ]; then
+          args+=(--allowlist "$GITHUB_WORKSPACE/$INPUT_ALLOWLIST")
+        fi
+        node "$GITHUB_ACTION_PATH/dist/cli.js" "${args[@]}" > "$RUNNER_TEMP/triggate.json"
+        code=$?
+        verdict="$(node -e 'const fs=require("fs");try{console.log(JSON.parse(fs.readFileSync(process.argv[1],"utf8")).verdict)}catch{console.log("ERROR")}' "$RUNNER_TEMP/triggate.json")"
+        echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
+        cat "$RUNNER_TEMP/triggate.json"
+        echo "triggate verdict: $verdict (fail-on: $INPUT_FAIL_ON)" >> "$GITHUB_STEP_SUMMARY"
+        exit $code

@@ -1,0 +1,72 @@
+# triggate demo - real CLI output, synthetic fixtures only
+$ node dist/cli.js replay
+triggate 0.1.0 replay - synthetic calibration fixtures
+All fixtures are synthetic, written from scratch. No real backdoor code.
+
+anacron-shaped synthetic fixture
+  verdict DENY (expected DENY, score 170) signals T1, T2, T3, T4, T5, T6, T7
+  why: encoded digest constant + writable-path exec + exact-size gate + hash-gated exec + log suppression in a privileged scheduler shape
+
+clean privileged scheduler fixture
+  verdict PASS (expected PASS, score 15) signals T7
+  why: privilege context only, fixed helper path, every job logged
+
+legitimate hash-check tool fixture
+  verdict REVIEW (expected REVIEW, score 25) signals T1
+  why: encoded digest constant and a hash comparison, but no exec of anything
+
+Replay calibration matches: DENY, PASS and REVIEW as designed.
+exit code: 0
+
+$ node dist/cli.js scan examples/fixtures/anacron-shaped
+triggate 0.1.0 - dormant-trigger audit of examples/fixtures/anacron-shaped
+Verdict: DENY (score 170, exit 2)
+Scanned 1 file(s), skipped 0. Active findings: 8, suppressed by allowlist: 0.
+
+[T7] daemon.c:21 privilege-context (weight 15)
+     Privilege context. Context only: it raises other signals and never fails a scan alone.
+     /* This scheduler runs as root. */
+[T5] daemon.c:23 in log_job() log-suppression (weight 20)
+     Conditional skipping or suppression of logging.
+     if (job->hidden) return; /* skip log entry for this job */
+[T1] daemon.c:35 in check_planted_file() encoded-digest-constant (weight 25)
+     Encoded digest-length constant inside an error, help, example or hash context string.
+     "EcssWw[redacted 44 chars]";
+[T6] daemon.c:38 in check_planted_file() magic-trigger (weight 15)
+     Environment, date, time or uid comparison that can gate execution.
+     if (getenv("SCHED_DEBUG_MODE") != NULL &&
+[T3] daemon.c:45 in check_planted_file() exact-size-gate (weight 20)
+     Exact size equality against the constant 4096.
+     if (st.st_size == 4096) {
+[T4] daemon.c:46 in check_planted_file() hash-gated-exec (weight 25)
+     Digest comparison in a file that also executes code (first exec at line 47).
+     if (memcmp(digest, entry->d_name, 32) == 0) {
+[T2] daemon.c:47 in check_planted_file() writable-path-exec (weight 35)
+     Exec call whose target is tied to a writable path seen at line 43.
+     execl(path, path, (char *)NULL);
+[T7] daemon.c:57 in main() privilege-context (weight 15)
+     Privilege context. Context only: it raises other signals and never fails a scan alone.
+     setuid(0);
+
+Dormant-trigger combination in daemon.c: at least three trigger signals including an exec axis (T2 or T4) and a gate axis (T1, T3 or T6). Treat this diff as hostile until a human proves otherwise.
+Static pattern audit only: not proof of malice or safety. See README honest limits.
+exit code: 2
+
+$ node dist/cli.js scan --diff examples/sample.diff
+triggate 0.1.0 - dormant-trigger audit of diff examples/sample.diff
+Verdict: DENY (score 88, exit 2)
+Scanned 1 file(s), skipped 0. Active findings: 3, suppressed by allowlist: 0.
+
+[T3] src/scheduler.c:11 exact-size-gate (weight 20)
+     Exact size equality against the constant 4096.
+     if (st.st_size == 4096) {
+[T4] src/scheduler.c:13 hash-gated-exec (weight 25)
+     Digest comparison in a file that also executes code (first exec at line 14).
+     if (memcmp(digest, expected, 32) == 0) {
+[T2] src/scheduler.c:14 writable-path-exec (weight 35)
+     Exec call whose target is tied to a writable path seen at line 12.
+     execl(path, path, (char *)NULL);
+
+Dormant-trigger combination in src/scheduler.c: at least three trigger signals including an exec axis (T2 or T4) and a gate axis (T1, T3 or T6). Treat this diff as hostile until a human proves otherwise.
+Static pattern audit only: not proof of malice or safety. See README honest limits.
+exit code: 2
